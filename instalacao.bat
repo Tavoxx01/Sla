@@ -1,74 +1,109 @@
 @echo off
-setlocal
-title Cloud PC - Instalacao
+setlocal EnableExtensions DisableDelayedExpansion
 
-echo ==========================================
-echo       PREPARANDO O WINDOWS
-echo ==========================================
-echo.
+rem Instalador idempotente para execução interativa ou em CI (ex.: GitHub Actions).
+rem Não remove dados nem ignora verificações de checksum.
 
-:: Verifica se o Chocolatey existe
-where choco >nul 2>&1
-
+pushd "%~dp0" >nul 2>&1
 if errorlevel 1 (
-    echo Instalando Chocolatey...
-    powershell -NoProfile -ExecutionPolicy Bypass -Command "Set-ExecutionPolicy Bypass -Scope Process -Force; [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.ServicePointManager]::SecurityProtocol -bor 3072; iex ((New-Object System.Net.WebClient).DownloadString('https://community.chocolatey.org/install.ps1'))"
+    echo [ERRO] Nao foi possivel acessar a pasta deste script.
+    exit /b 1
+)
 
+rem Confere elevacao sem depender do servico Server/net session.
+powershell.exe -NoLogo -NoProfile -NonInteractive -Command "$p = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent()); if ($p.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { exit 0 } else { exit 1 }" >nul 2>&1
+if errorlevel 1 (
+    echo [ERRO] Execute este script em um terminal elevado como Administrador.
+    popd
+    exit /b 1
+)
+
+call :FindChocolatey
+if not defined CHOCO_EXE (
+    echo Chocolatey nao encontrado. Instalando pelo procedimento oficial com TLS 1.2...
+    powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$ErrorActionPreference = 'Stop'; Set-ExecutionPolicy Bypass -Scope Process -Force; [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.ServicePointManager]::SecurityProtocol -bor 3072; try { iex ((New-Object System.Net.WebClient).DownloadString('https://community.chocolatey.org/install.ps1')) } catch { Write-Error $_; exit 1 }"
     if errorlevel 1 (
-        echo ERRO: Falha ao instalar o Chocolatey.
+        echo [ERRO] A instalacao oficial do Chocolatey falhou.
+        popd
         exit /b 1
     )
+    call :FindChocolatey
 )
 
-call refreshenv >nul 2>&1
-
-echo.
-echo Instalando AnyDesk...
-choco install anydesk -y --no-progress --ignore-checksums
-
-if errorlevel 1 (
-    echo ERRO: Falha ao instalar o AnyDesk.
+if not defined CHOCO_EXE (
+    echo [ERRO] O instalador terminou, mas choco.exe nao foi encontrado.
+    popd
     exit /b 1
 )
 
-call refreshenv >nul 2>&1
-
-echo.
-echo Instalando Tailscale...
-choco install tailscale -y --no-progress
-
-if errorlevel 1 (
-    echo ERRO: Falha ao instalar o Tailscale.
+rem Detecta a versao para selecionar sintaxe de listagem compativel.
+set "CHOCO_MAJOR="
+set "BAD_CHOCO_VERSION="
+for /f "tokens=1 delims=." %%V in ('"%CHOCO_EXE%" --version 2^>nul') do set "CHOCO_MAJOR=%%V"
+if not defined CHOCO_MAJOR (
+    echo [ERRO] Nao foi possivel obter a versao do Chocolatey.
+    popd
+    exit /b 1
+)
+for /f "delims=0123456789" %%N in ("%CHOCO_MAJOR%") do set "BAD_CHOCO_VERSION=1"
+if defined BAD_CHOCO_VERSION (
+    echo [ERRO] Versao inesperada do Chocolatey: %CHOCO_MAJOR%
+    popd
     exit /b 1
 )
 
-call refreshenv >nul 2>&1
+set "FAILED_PACKAGES="
+set "VERIFY_FILE=%TEMP%\cloudpc-choco-verify-%RANDOM%-%RANDOM%.txt"
 
-echo.
-echo Verificando instalacao...
+call :InstallPackage anydesk
+call :InstallPackage tailscale
+call :InstallPackage googlechrome
+call :InstallPackage steam
 
-where AnyDesk.exe >nul 2>&1
+if defined VERIFY_FILE if exist "%VERIFY_FILE%" del /q "%VERIFY_FILE%" >nul 2>&1
 
-if errorlevel 1 (
-    echo AnyDesk nao apareceu no PATH.
-    echo A instalacao pode ter sido concluida, mas o executavel sera localizado pelo start.bat.
-) else (
-    echo AnyDesk encontrado no PATH.
+if defined FAILED_PACKAGES (
+    echo [ERRO] Falha ou verificacao inconclusiva nos pacotes:%FAILED_PACKAGES%
+    echo [ERRO] Confira a saida do Chocolatey acima e tente novamente.
+    popd
+    exit /b 1
 )
 
-where tailscale.exe >nul 2>&1
-
-if errorlevel 1 (
-    echo Tailscale nao apareceu no PATH.
-    echo A instalacao pode ter sido concluida, mas o executavel pode precisar ser localizado manualmente.
-) else (
-    echo Tailscale encontrado no PATH.
-)
-
-echo.
-echo ==========================================
-echo       INSTALACAO CONCLUIDA
-echo ==========================================
-echo.
-
+echo [OK] AnyDesk, Tailscale, Google Chrome e Steam instalados e verificados.
+popd
 exit /b 0
+
+:FindChocolatey
+set "CHOCO_EXE="
+for /f "delims=" %%C in ('where.exe choco.exe 2^>nul') do if not defined CHOCO_EXE set "CHOCO_EXE=%%C"
+if not defined CHOCO_EXE if exist "%ProgramData%\chocolatey\bin\choco.exe" set "CHOCO_EXE=%ProgramData%\chocolatey\bin\choco.exe"
+exit /b 0
+
+:InstallPackage
+set "PACKAGE=%~1"
+echo.
+echo Instalando %PACKAGE% se ainda nao estiver presente...
+"%CHOCO_EXE%" install "%PACKAGE%" --yes --no-progress
+if errorlevel 1 goto PackageFailed
+
+rem Em v1, --local-only e exigido; v2+ ja lista apenas pacotes locais e removeu essa flag.
+if %CHOCO_MAJOR% GEQ 2 goto VerifyPackageModern
+"%CHOCO_EXE%" list --local-only --exact --limit-output "%PACKAGE%" > "%VERIFY_FILE%" 2>&1
+if errorlevel 1 goto PackageFailed
+goto CheckPackageListed
+
+:VerifyPackageModern
+"%CHOCO_EXE%" list --exact --limit-output "%PACKAGE%" > "%VERIFY_FILE%" 2>&1
+if errorlevel 1 goto PackageFailed
+
+:CheckPackageListed
+findstr /i /b /c:"%PACKAGE%|" "%VERIFY_FILE%" >nul
+if errorlevel 1 goto PackageFailed
+
+echo [OK] %PACKAGE% consta como instalado no Chocolatey.
+exit /b 0
+
+:PackageFailed
+echo [ERRO] Falha ou verificacao inconclusiva para %PACKAGE%.
+set "FAILED_PACKAGES=%FAILED_PACKAGES% %PACKAGE%"
+exit /b 1
