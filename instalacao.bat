@@ -41,6 +41,14 @@ if errorlevel 1 (
 )
 
 echo.
+echo Instalando Steam...
+"%CHOCO%" install steam -y --no-progress --ignore-checksums
+if errorlevel 1 (
+    echo ERRO: Falha ao instalar a Steam.
+    exit /b 1
+)
+
+echo.
 echo ==========================================
 echo       INSTALACAO CONCLUIDA
 echo ==========================================
