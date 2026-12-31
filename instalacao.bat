@@ -82,8 +82,11 @@ exit /b 0
 :InstallPackage
 set "PACKAGE=%~1"
 echo.
+if /i "%PACKAGE%"=="googlechrome" call :FindChrome
+if /i "%PACKAGE%"=="googlechrome" if defined CHROME_EXE goto ChromeAlreadyPresent
 echo Instalando %PACKAGE% se ainda nao estiver presente...
 "%CHOCO_EXE%" install "%PACKAGE%" --yes --no-progress
+if errorlevel 1 if /i "%PACKAGE%"=="googlechrome" goto ChromeFallback
 if errorlevel 1 goto PackageFailed
 
 rem Em v1, --local-only e exigido; v2+ ja lista apenas pacotes locais e removeu essa flag.
@@ -107,3 +110,47 @@ exit /b 0
 echo [ERRO] Falha ou verificacao inconclusiva para %PACKAGE%.
 set "FAILED_PACKAGES=%FAILED_PACKAGES% %PACKAGE%"
 exit /b 1
+
+
+:FindChrome
+set "CHROME_EXE="
+if exist "%ProgramFiles%\Google\Chrome\Application\chrome.exe" set "CHROME_EXE=%ProgramFiles%\Google\Chrome\Application\chrome.exe"
+if not defined CHROME_EXE if defined ProgramFiles(x86) if exist "%ProgramFiles(x86)%\Google\Chrome\Application\chrome.exe" set "CHROME_EXE=%ProgramFiles(x86)%\Google\Chrome\Application\chrome.exe"
+if not defined CHROME_EXE if exist "%LocalAppData%\Google\Chrome\Application\chrome.exe" set "CHROME_EXE=%LocalAppData%\Google\Chrome\Application\chrome.exe"
+exit /b 0
+
+:ChromeAlreadyPresent
+echo [OK] Chrome ja esta presente: %CHROME_EXE%
+exit /b 0
+
+:ChromeFallback
+echo [AVISO] Falha ao instalar Chrome pelo Chocolatey. Tentando instalador oficial assinado.
+set "CLOUDPC_INSTALL_SCRIPT=%~f0"
+powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$lines = Get-Content -LiteralPath $env:CLOUDPC_INSTALL_SCRIPT; $code = ($lines | Where-Object { $_.StartsWith('::PS::') } | ForEach-Object { $_.Substring(6) }) -join [Environment]::NewLine; if (-not $code) { exit 1 }; Invoke-Expression $code"
+if errorlevel 1 goto PackageFailed
+call :FindChrome
+if not defined CHROME_EXE goto PackageFailed
+echo [OK] Chrome instalado pelo instalador oficial assinado: %CHROME_EXE%
+exit /b 0
+
+::PS:: $ErrorActionPreference = 'Stop'
+::PS:: $dir = Join-Path $env:TEMP ('cloudpc-chrome-' + [guid]::NewGuid().ToString('N'))
+::PS:: try {
+::PS::     New-Item -Path $dir -ItemType Directory -ErrorAction Stop | Out-Null
+::PS::     $msi = Join-Path $dir 'chrome.msi'
+::PS::     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+::PS::     (New-Object Net.WebClient).DownloadFile('https://dl.google.com/dl/chrome/install/googlechromestandaloneenterprise64.msi', $msi)
+::PS::     $signature = Get-AuthenticodeSignature -LiteralPath $msi
+::PS::     if ($signature.Status -ne 'Valid' -or -not $signature.SignerCertificate -or $signature.SignerCertificate.Subject -notmatch '(?:^|,\s*)CN=Google (?:LLC|Inc\.)\s*(?:,|$)') { throw 'Assinatura digital do Google ausente ou invalida. Instalacao bloqueada.' }
+::PS::     Write-Host '[OK] Assinatura digital do Google validada.'
+::PS::     $arguments = @('/i', ('"' + $msi + '"'), '/qn', '/norestart')
+::PS::     $process = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\msiexec.exe') -ArgumentList $arguments -Wait -PassThru
+::PS::     if ($process.ExitCode -ne 0 -and $process.ExitCode -ne 3010) { throw ('Instalador do Chrome retornou codigo ' + $process.ExitCode) }
+::PS::     if ($process.ExitCode -eq 3010) { Write-Host '[AVISO] O Windows solicitou uma reinicializacao.' }
+::PS:: } catch {
+::PS::     Write-Error $_
+::PS::     exit 1
+::PS:: } finally {
+::PS::     if (Test-Path -LiteralPath $dir) { Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue }
+::PS:: }
+::PS:: exit 0
