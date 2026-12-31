@@ -17,7 +17,14 @@ public static class wp { [DllImport("user32.dll", CharSet=CharSet.Auto)] public 
 "@
 [wp]::SystemParametersInfo(20, 0, $img, 3) | Out-Null
 
+$lixeira = '{645FF040-5081-101B-9F08-00AA002F954E}'
+foreach ($k in 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\HideDesktopIcons\NewStartPanel', 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\HideDesktopIcons\ClassicStartMenu') {
+    New-Item -Path $k -Force | Out-Null
+    Set-ItemProperty -Path $k -Name $lixeira -Value 1 -Type DWord
+}
+
 $desk = [Environment]::GetFolderPath('Desktop')
+$publico = Join-Path $env:PUBLIC 'Desktop'
 $ws = New-Object -ComObject WScript.Shell
 
 function atalho($caminho, $alvo) {
@@ -46,11 +53,19 @@ atalho (Join-Path $desk 'Especificacoes do PC.lnk') $specs
 atalho (Join-Path $pasta 'Explorador.lnk') $explorer
 
 $manter = 'Steam.lnk', 'Google Chrome.lnk', 'Especificacoes do PC.lnk'
-$oculto = Join-Path $env:USERPROFILE 'Desktop_oculto'
-New-Item -ItemType Directory -Force -Path $oculto | Out-Null
+$oculto = [IO.FileAttributes]::Hidden
+
 Get-ChildItem -LiteralPath $desk | Where-Object { $manter -notcontains $_.Name } | ForEach-Object {
-    Move-Item -LiteralPath $_.FullName -Destination $oculto -Force
+    $_.Attributes = $_.Attributes -bor $oculto
 }
+Get-ChildItem -LiteralPath $publico | ForEach-Object {
+    $_.Attributes = $_.Attributes -bor $oculto
+}
+
+Remove-Item -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Taskband' -Recurse -Force
+Stop-Process -Name explorer -Force
+Start-Process explorer
+Start-Sleep -Seconds 3
 
 function fixar($caminho) {
     $shell = New-Object -ComObject Shell.Application
@@ -66,6 +81,7 @@ function fixar($caminho) {
 fixar (Join-Path $pasta 'Explorador.lnk')
 fixar (Join-Path $desk 'Steam.lnk')
 if ($chrome) { fixar (Join-Path $desk 'Google Chrome.lnk') }
+Start-Sleep -Seconds 2
 
 $info = @(
     '==========================================',
