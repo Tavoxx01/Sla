@@ -49,6 +49,14 @@ if errorlevel 1 (
 )
 
 echo.
+echo Instalando driver de audio virtual (VB-Audio Virtual Cable)...
+"%CHOCO%" install vb-cable -y --no-progress
+if errorlevel 1 if not errorlevel 3010 (
+    echo ERRO: Falha ao instalar o VB-Cable.
+    exit /b 1
+)
+
+echo.
 echo ==========================================
 echo       INSTALACAO CONCLUIDA
 echo ==========================================
