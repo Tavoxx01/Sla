@@ -28,8 +28,9 @@ del /f /q /s "%TEMP%\*" >nul 2>&1
 del /f /q /s "%SystemRoot%\Temp\*" >nul 2>&1
 ipconfig /flushdns >nul 2>&1
 
-echo [4/7] Papel de parede, atalhos e area de trabalho...
+echo [4/7] Papel de parede, atalhos, area de trabalho e audio...
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0ajustes.ps1"
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0audio.ps1"
 
 echo [5/7] Verificando Tailscale...
 set "TAILSCALE=%ProgramFiles%\Tailscale\tailscale.exe"
@@ -74,6 +75,7 @@ echo ==========================================
 echo.
 if defined ID echo ID DO ANYDESK: %ID%
 echo INFO: %LOCALAPPDATA%\CloudPC\CloudPC_INFO.txt
+echo LOG DE AUDIO: %LOCALAPPDATA%\CloudPC\audio.log
 echo.
 
 endlocal
